@@ -46,6 +46,19 @@ function bytes(s) {
     throw Error("Noncanonical base64url");
   return b;
 }
+// Small-order Ed25519 points accept forged signatures. Each is identified by its
+// y-coordinate (little-endian, sign bit cleared, reduced mod p). Noncanonical
+// encodings (y >= p, covering p..2^255 - 1) also fail regardless of torsion.
+const p = (1n << 255n) - 19n;
+const order8 =
+  2707385501144840649318225287225658788936804267575313519463743609750303402022n;
+const weakY = [0n, 1n, p - 1n, order8, p - order8];
+function decodeY(raw) {
+  const big = Array.from(raw).reverse();
+  big[0] &= 0x7f;
+  const hex = big.map((v) => v.toString(16).padStart(2, "0")).join("");
+  return BigInt("0x" + hex);
+}
 export async function verifyCryptography(bundle) {
   if (
     bundle?.format !== "koinos-bundle/0.1" ||
@@ -87,6 +100,9 @@ export async function verifyCryptography(bundle) {
     if (!r.actor.startsWith("koinos:ed25519:")) throw Error("Unknown key type");
     const raw = bytes(r.actor.slice(15));
     if (raw.length !== 32) throw Error("Invalid public key length");
+    const y = decodeY(raw);
+    if (weakY.includes(y % p)) throw Error("Small-order public key");
+    if (y >= p) throw Error("Noncanonical public key");
     const key = await crypto.subtle.importKey(
       "raw",
       raw,
